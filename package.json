@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "WezTerm + Claude Code global dotfiles installer",
   "bin": {
-    "wezterm-setup": "./bin/setup.js"
+    "wezterm-setup": "bin/setup.js"
   },
   "files": [
     "bin/",
