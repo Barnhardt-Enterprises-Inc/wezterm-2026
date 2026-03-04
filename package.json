@@ -1,0 +1,15 @@
+{
+  "name": "wezterm-setup",
+  "version": "1.0.0",
+  "description": "WezTerm + Claude Code global dotfiles installer",
+  "bin": {
+    "wezterm-setup": "./bin/setup.js"
+  },
+  "files": [
+    "bin/",
+    "wezterm.lua",
+    "claude/",
+    "install.sh"
+  ],
+  "license": "MIT"
+}
