@@ -21,8 +21,65 @@ end)
 -- Auto-save every 15 minutes
 resurrect.state_manager.periodic_save()
 
+-- Track the active workspace in `current_state` so restore-on-startup
+-- knows which workspace to reload. periodic_save does NOT do this itself.
+wezterm.on('resurrect.state_manager.periodic_save.finished', function()
+  local ws = wezterm.mux.get_active_workspace() or 'default'
+  resurrect.state_manager.write_current_state(ws, 'workspace')
+end)
+
+-- After restore: in any idle-shell pane whose cwd has Claude Code session
+-- files (~/.claude/projects/<cwd-with-slashes-as-dashes>/*.jsonl), send
+-- `claude --dangerously-skip-permissions --continue`.
+local function cwd_has_claude_sessions(path)
+  if not path or path == '' then return false end
+  local encoded = path:gsub('/', '-')
+  local sessions_dir = os.getenv('HOME') .. '/.claude/projects/' .. encoded
+  local quoted = "'" .. sessions_dir:gsub("'", "'\\''") .. "'"
+  local f = io.popen('ls ' .. quoted .. '/*.jsonl 2>/dev/null | head -1')
+  if not f then return false end
+  local line = f:read('*line')
+  f:close()
+  return line ~= nil and line ~= ''
+end
+
+local function pane_cwd_path(pane)
+  local cwd_uri = pane:get_current_working_dir()
+  if not cwd_uri then return nil end
+  if type(cwd_uri) == 'string' then
+    return (cwd_uri:gsub('^file://[^/]*', ''))
+  end
+  return cwd_uri.file_path
+end
+
+local function is_idle_shell(pane)
+  local proc = pane:get_foreground_process_name()
+  if not proc or proc == '' then return false end
+  local name = proc:match('([^/]+)$') or proc
+  return name == 'zsh' or name == 'bash' or name == 'sh' or name == 'fish'
+end
+
+local function auto_resume_claude_in_panes()
+  for _, mux_win in ipairs(wezterm.mux.all_windows()) do
+    for _, tab in ipairs(mux_win:tabs()) do
+      for _, pane in ipairs(tab:panes()) do
+        if is_idle_shell(pane) then
+          local cwd = pane_cwd_path(pane)
+          if cwd and cwd_has_claude_sessions(cwd) then
+            pane:send_text('claude --dangerously-skip-permissions --continue\r')
+          end
+        end
+      end
+    end
+  end
+end
+
 -- Auto-restore on startup (when mux server isn't already running)
-wezterm.on('gui-startup', resurrect.state_manager.resurrect_on_gui_startup)
+wezterm.on('gui-startup', function(cmd)
+  resurrect.state_manager.resurrect_on_gui_startup()
+  -- Give shells ~2s to spawn and emit OSC 7 before we probe cwd
+  wezterm.time.call_after(2.0, auto_resume_claude_in_panes)
+end)
 
 -- ==========================================================================
 -- WINDOW SIZE PERSISTENCE
@@ -246,7 +303,9 @@ config.keys = {
 
   -- Session save/restore (resurrect)
   { key = 's', mods = 'CMD|SHIFT', action = wezterm.action_callback(function(win, pane)
-    resurrect.state_manager.save_state(resurrect.workspace_state.get_workspace_state())
+    local state = resurrect.workspace_state.get_workspace_state()
+    resurrect.state_manager.save_state(state)
+    resurrect.state_manager.write_current_state(state.workspace, 'workspace')
     win:toast_notification('WezTerm', 'Session saved!', nil, 3000)
   end) },
 
